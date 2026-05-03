@@ -7,8 +7,6 @@
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://pre-commit.com/)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](https://opensource.org/license/mit)
 
-[[Video]](https://youtu.be/RS_MtKVIAzY)
-
 ## Overview
 
 This repository contains the code for the AE8803 proposal **"Hierarchical RL for Skill Chaining of Agile Humanoid
