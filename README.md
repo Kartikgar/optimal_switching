@@ -1,4 +1,4 @@
-# BeyondMimic Motion Tracking Code
+# Hierarchical RL for Skill Chaining of Agile Humanoid Motions
 
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-4.5.0-silver.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
 [![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.1.0-silver)](https://isaac-sim.github.io/IsaacLab)
@@ -7,18 +7,21 @@
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://pre-commit.com/)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](https://opensource.org/license/mit)
 
-[[Website]](https://beyondmimic.github.io/)
-[[Arxiv]](https://arxiv.org/abs/2508.08241)
 [[Video]](https://youtu.be/RS_MtKVIAzY)
 
 ## Overview
 
-BeyondMimic is a versatile humanoid control framework that provides highly dynamic motion tracking with the
-state-of-the-art motion quality on real-world deployment and steerable test-time control with guided diffusion-based
-controllers.
+This repository contains the code for the AE8803 proposal **"Hierarchical RL for Skill Chaining of Agile Humanoid
+Motions"** by Ajay Tak and Kartik Garg at Georgia Tech.
 
-This repo covers the motion tracking training in BeyondMimic. **You should be able to
-train any sim-to-real-ready motion in the LAFAN1 dataset, without tuning any parameters**.
+The project builds on the BeyondMimic motion-tracking stack and extends it with a hierarchical controller: frozen
+low-level motion-tracking experts are composed by a high-level switching policy that conditions on terrain and goal
+observations. In the proposal setup, the main hierarchical task is humanoid gap traversal with a running expert and a
+run-to-jump expert.
+
+This repo still includes the low-level motion-tracking training pipeline used to produce those experts. **You should be
+able to train sim-to-real-ready motion tracking policies from retargeted motion data without tuning task-specific
+parameters**.
 
 For sim-to-sim and sim-to-real deployment, please refer to
 the [motion_tracking_controller](https://github.com/HybridRobotics/motion_tracking_controller).
@@ -60,7 +63,7 @@ rm unitree_description.tar.gz
 python -m pip install -e source/whole_body_tracking
 ```
 
-## Motion Tracking
+## Motion Data and Low-Level Policies
 
 ### Motion Preprocessing & Registry Setup
 
@@ -101,7 +104,7 @@ python scripts/replay_npz.py --registry_name={your-organization}-org/wandb-regis
     - Make sure to export WANDB_ENTITY to your organization name, not your personal username.
     - If /tmp folder is not accessible, modify csv_to_npz.py L319 & L326 to a temporary folder of your choice.
 
-### Policy Training
+### Low-Level Policy Training
 
 - Train policy by the following command:
 
@@ -111,7 +114,7 @@ python scripts/rsl_rl/train.py --task=Tracking-Flat-G1-v0 \
 --headless --logger wandb --log_project_name {project_name} --run_name {run_name}
 ```
 
-### Policy Evaluation
+### Low-Level Policy Evaluation
 
 - Play the trained policy by the following command:
 
@@ -121,6 +124,63 @@ python scripts/rsl_rl/play.py --task=Tracking-Flat-G1-v0 --num_envs=2 --wandb_pa
 
 The WandB run path can be located in the run overview. It follows the format {your_organization}/{project_name}/ along
 with a unique 8-character identifier. Note that run_name is different from run_path.
+
+## Hierarchical Policy
+
+The hierarchical gap-switch policy is exposed through `Tracking-Flat-G1-GapSwitch-Hier-v0`. This task trains a
+high-level controller that switches between two frozen low-level experts.
+
+- First train or collect two low-level checkpoints using the motion-tracking pipeline above.
+- In the proposal setup, `policy_1` is the running expert and `policy_2` is the run-to-jump expert.
+- The hierarchical task expects both low-level checkpoints. For proposal-style experiments, you should also provide
+  separate motion files for the two experts.
+
+### Hierarchical Policy Training
+
+Train the high-level switching policy on the gap terrain:
+
+```bash
+python scripts/rsl_rl/train.py --task=Tracking-Flat-G1-GapSwitch-Hier-v0 \
+--low_level_policy_1_checkpoint /abs/path/to/run_policy/model.pt \
+--low_level_policy_2_checkpoint /abs/path/to/run_to_jump_policy/model.pt \
+--low_level_policy_1_motion_file /abs/path/to/run_motion.npz \
+--low_level_policy_2_motion_file /abs/path/to/run_to_jump_motion.npz \
+--headless --logger wandb --log_project_name {project_name} --run_name {run_name}
+```
+
+Notes:
+
+- If both frozen experts use the same reference motion, you can provide a shared `--motion_file` or `--registry_name`
+  instead of the per-policy motion files.
+- `Tracking-Flat-G1-FlatSwitch-Hier-v0` is also available for flat-ground debugging of the same hierarchical switch
+  setup.
+
+### Hierarchical Policy Evaluation
+
+Play a trained high-level policy from a local checkpoint:
+
+```bash
+python scripts/rsl_rl/play.py --task=Tracking-Flat-G1-GapSwitch-Hier-v0 --num_envs=2 \
+--checkpoint /abs/path/to/high_level_policy/model.pt \
+--low_level_policy_1_checkpoint /abs/path/to/run_policy/model.pt \
+--low_level_policy_2_checkpoint /abs/path/to/run_to_jump_policy/model.pt \
+--low_level_policy_1_motion_file /abs/path/to/run_motion.npz \
+--low_level_policy_2_motion_file /abs/path/to/run_to_jump_motion.npz
+```
+
+You can also load the high-level checkpoint from WandB:
+
+```bash
+python scripts/rsl_rl/play.py --task=Tracking-Flat-G1-GapSwitch-Hier-v0 --num_envs=2 \
+--wandb_path={your_organization}/{project_name}/{run_id} \
+--low_level_policy_1_checkpoint /abs/path/to/run_policy/model.pt \
+--low_level_policy_2_checkpoint /abs/path/to/run_to_jump_policy/model.pt \
+--low_level_policy_1_motion_file /abs/path/to/run_motion.npz \
+--low_level_policy_2_motion_file /abs/path/to/run_to_jump_motion.npz
+```
+
+For debugging switch timing in play mode, `scripts/rsl_rl/play.py` also supports
+`--manual_switch_after_steps`, `--manual_switch_prob_before`, and `--manual_switch_prob_after`.
 
 ## Code Structure
 
@@ -160,3 +220,15 @@ Below is an overview of the code structure for this repository:
   Includes utility scripts for preprocessing motion data, training policies, and evaluating trained policies.
 
 This structure is designed to ensure modularity and ease of navigation for developers expanding the project.
+
+## Citation
+
+If you use this repository, please cite the accompanying proposal:
+
+```bibtex
+@misc{tak2026hierarchical,
+  title={Hierarchical RL for Skill Chaining of Agile Humanoid Motions},
+  author={Tak, Ajay and Garg, Kartik},
+  year={2026}
+}
+```
